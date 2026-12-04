@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Predicting Future Organic Search Declines: A Simple Heuristic Is Hard to Beat</title>
+<style>
+:root{--bg:#fbfaf7;--fg:#1d1d1b;--mut:#66645e;--card:#fff;--line:#e3e0d8;--a:#2b5fd9;--b:#c8572a;--ok:#2f7d4f;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#15161a;--fg:#ececea;--mut:#a3a19a;--card:#1e2026;--line:#33353d;--a:#7ea2ff;--b:#ff9a6b;--ok:#6fcf97}}
+:root[data-theme="dark"]{--bg:#15161a;--fg:#ececea;--mut:#a3a19a;--card:#1e2026;--line:#33353d;--a:#7ea2ff;--b:#ff9a6b;--ok:#6fcf97}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.65 Georgia,"Times New Roman",serif}
+main{max-width:760px;margin:0 auto;padding:2.5rem 1.2rem 4rem}
+h1{font-size:2.1rem;line-height:1.2;margin:.2rem 0 .6rem}
+h2{font-size:1.45rem;margin:2.6rem 0 .6rem;border-bottom:1px solid var(--line);padding-bottom:.3rem}
+h3{font-size:1.05rem;margin:1.4rem 0 .3rem}
+.sub,.meta,figcaption,.note{color:var(--mut);font-size:.92rem}
+.meta{font-family:system-ui,sans-serif}
+.abs{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--a);padding:1rem 1.2rem;border-radius:6px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font:.9rem system-ui,sans-serif;margin:.6rem 0}
+th,td{padding:.4rem .6rem;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{color:var(--mut);font-weight:600}
+td.n,th.n{text-align:right}
+figure{margin:1.2rem 0;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:1rem}
+.row{display:grid;grid-template-columns:150px 1fr 56px;gap:.5rem;align-items:center;font:.85rem system-ui,sans-serif;margin:.25rem 0}
+.bar{height:14px;border-radius:3px;background:var(--a)}
+.bar.b{background:var(--b)}
+.key{font:.85rem system-ui,sans-serif;margin-bottom:.4rem}
+.key i{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 .3rem 0 .8rem}
+svg text{fill:var(--mut);font:11px system-ui,sans-serif}
+a{color:var(--a)}
+code{font:.85em ui-monospace,Menlo,monospace;background:var(--card);padding:.1rem .3rem;border-radius:3px;border:1px solid var(--line)}
+@media (max-width:520px){.row{grid-template-columns:110px 1fr 48px}h1{font-size:1.7rem}}
+</style>
+</head>
+<body>
+<main>
+<p class="meta">Research paper · FlyRank ML Internship capstone · Lane 2: Refresh / Content Opportunity Scoring</p>
+<h1>Predicting Future Organic Search Declines: A Simple Heuristic Is Hard to Beat</h1>
+<p class="sub">Observed, directional, decision-support evidence from Google Search Console signals</p>
+
+<h2>Abstract</h2>
+<div class="abs">
+<p>Content teams cannot review every page, so we asked whether past Google Search Console (GSC) signals can flag pages likely to lose at least 20% of their impressions over the next 28 days. We built 556,456 page-by-anchor observations from the FlyRank ML Internship warehouse and compared a gradient-boosting classifier with a transparent heuristic (visibility × recent impression loss), using a chronological split with a 28-day purge gap. Both systems rank declines well above chance (ROC-AUC 0.674 vs 0.667; precision in the top 10% of 0.774 vs 0.782, against a 44.3% base rate), but the differences are not reliable: client-level bootstrap intervals include zero. On clients not seen in training, the heuristic was ahead (0.666 vs 0.646). We therefore recommend the simple heuristic, delivered as a tiered review queue with reason codes, and treat the model as unproven added value.</p>
+</div>
+
+<h2>1. Introduction and problem statement</h2>
+<p><strong>Decision supported:</strong> which pages should a content or SEO team look at first, given limited editorial capacity? The output is a ranked review queue, not an instruction to rewrite anything. A high score means “look at this page,” and the work makes no claim about why a decline happens or whether a refresh would reverse it.</p>
+<p><strong>Question:</strong> can historical GSC signals identify pages that will lose a material share of impressions in the next 28 days, and does a machine-learning model do this better than a transparent rule?</p>
+
+<h2>2. Data</h2>
+<p>Release <code>FlyRank/internship-warehouse</code> (Hugging Face). Tables used: <code>fact_content_daily_performance</code> (daily, report date × client × content) and <code>dim_clients</code> (to check each client’s <code>gsc_data_start</code>). Observed dates: 2025-01-27 to 2026-06-30. All identifiers are pseudonymised and none appear on this page.</p>
+<div class="scroll"><table>
+<tr><th>Step</th><th class="n">Rows</th></tr>
+<tr><td>Original daily rows</td><td class="n">78,835,655</td></tr>
+<tr><td>After removing exact duplicates (6,390)</td><td class="n">78,829,265</td></tr>
+<tr><td>Valid GSC page-days (67 clients, 309,234 content items)</td><td class="n">28,968,006</td></tr>
+<tr><td>Client–content–anchor candidates</td><td class="n">1,490,925</td></tr>
+<tr><td>≥ 21 observed days in the feature window</td><td class="n">676,360</td></tr>
+<tr><td>… and ≥ 21 observed days in the future window</td><td class="n">608,520</td></tr>
+<tr><td><strong>… and ≥ 100 prior impressions (eligible)</strong></td><td class="n">556,456</td></tr>
+</table></div>
+<h3>Exclusions and why</h3>
+<p>Rows with GSC availability FALSE or NULL (never treated as zero impressions); the 90-day query snapshot (it can overlap the prediction window); all GA4 fields (availability is inconsistent); <code>trend_pct</code> and <code>trend_direction</code> (possible target leakage); and client or content identifiers. No conflicting duplicate keys were found. Clients without a <code>gsc_data_start</code> date drop out of modelling.</p>
+
+<h2>3. Methodology</h2>
+<p><strong>Unit and windows.</strong> One content item at one anchor date. Anchors are 28 days apart. Features use the 28 days before the anchor; the label uses the 28 days after. The windows do not overlap.</p>
+<p><strong>Label.</strong> <code>target_decline</code> = 1 when future 28-day impressions ≤ 80% of the prior 28-day impressions. Requiring ≥ 100 prior impressions and ≥ 21 observed days in each window keeps labels stable. Alternative thresholds change the base rate (30% decline: 26.8% positive; 20%: 34.6%; 10%: 42.6%).</p>
+<p><strong>Features (12, all pre-anchor).</strong> Impressions and clicks over 28 days; impressions, clicks and impression-weighted position for the latest and the preceding 14 days; and four derived ratios (impression change, click change, prior CTR, position change).</p>
+<p><strong>Baseline.</strong> <code>log(1 + prior impressions) × share of impressions lost between the early and recent 14 days</code>. <strong>Model.</strong> Histogram gradient boosting with median imputation.</p>
+<p><strong>Validation.</strong> The latest 20% of anchor dates form the test set (2026-02-23 to 2026-05-18; 317,670 rows). Training uses anchors up to 2025-12-29 (184,320 rows). A 28-day purge gap separates them, and an assertion confirms no training label window overlaps a test feature window. Identifiers and future-derived fields are blocked from the feature matrix. Model and baseline are scored on identical test rows. Uncertainty comes from a client-level bootstrap (100 resamples of 46 test clients), and a second check trains and tests on disjoint groups of clients.</p>
+
+<h2>4. Results</h2>
+<div class="scroll"><table>
+<tr><th>System</th><th class="n">ROC-AUC</th><th class="n">Avg. precision</th><th class="n">Precision @10%</th></tr>
+<tr><td>Heuristic baseline</td><td class="n">0.667</td><td class="n">0.620</td><td class="n">0.782</td></tr>
+<tr><td>Gradient boosting</td><td class="n">0.674</td><td class="n">0.635</td><td class="n">0.774</td></tr>
+<tr><td>Difference (95% CI)</td><td class="n">+0.007 (−0.016, +0.024)</td><td class="n">—</td><td class="n">−0.009 (−0.024, +0.006)</td></tr>
+</table></div>
+<p>Test base rate: 44.3%. Both systems beat random review by about 1.7×, and the model is not reliably better than the rule on either metric.</p>
+
+<figure>
+<div class="key"><i style="background:var(--b)"></i>Heuristic<i style="background:var(--a)"></i>Gradient boosting</div>
+<div id="cap"></div>
+<figcaption>Figure 1. Precision at review capacities of 5%, 10% and 20% (chronological test set).</figcaption>
+</figure>
+
+<figure>
+<div id="imp"></div>
+<figcaption>Figure 2. Permutation importance (drop in average precision, test sample). One feature, the recent-to-early impression ratio, carries most of the signal, and it is the same signal the heuristic uses. Importance is not causal.</figcaption>
+</figure>
+
+<figure>
+<div id="prev"></div>
+<figcaption>Figure 3. Share of eligible pages with a ≥ 20% decline, by anchor date. The base rate rises to 0.62 in April 2026.</figcaption>
+</figure>
+
+<h3>Clients not seen in training</h3>
+<p>Training on 24 clients and testing on 23 others later in time gave ROC-AUC 0.646 for the model against 0.666 for the heuristic, and precision@10% of 0.735 against 0.767. This is directional only, given the small number of clients.</p>
+
+<h3>Error trade-off at a 10% review capacity</h3>
+<p>For the model: 24,579 true positives, 7,188 false positives, 116,295 false negatives and 169,608 true negatives. A false positive costs an unnecessary review; a false negative leaves a declining page unnoticed. With a 44% base rate, most declines are necessarily missed at a 10% capacity.</p>
+
+<h2>5. Limitations and honest framing</h2>
+<p>These are observed, directional, decision-support results. They do not prove anything about Google’s algorithm, and they do not show that refreshing content causes any change.</p>
+<p><strong>Proxy target:</strong> a 20% impression drop is an operational definition. <strong>Regression to the mean:</strong> selecting pages with ≥ 100 prior impressions favours unusually high prior windows and inflates apparent declines. <strong>Base-rate shift:</strong> prevalence is 23.6% in training and 44.3% in test, with spikes in September 2025 and April–May 2026; this may reflect coverage or client onboarding rather than real declines (many clients start GSC data in February 2026), and was not isolated here. <strong>Few clients:</strong> 23 of the 46 test clients also appear in training, so the main test is not a test on new clients. <strong>Correlated rows:</strong> pages repeat across anchors. <strong>External factors:</strong> seasonality, demand, competition and SERP changes are not modelled. <strong>Scope:</strong> only GSC signals; low-visibility pages are excluded.</p>
+
+<h2>6. Ranked recommendations</h2>
+<p>Because the rule matches the model, the practical playbook is a ranked queue with transparent reasons. Tiers use predicted risk (the same ordering can be produced with the heuristic score); the observed decline rate by tier confirms the ranking works.</p>
+<div class="scroll"><table>
+<tr><th>Tier</th><th class="n">Observations</th><th class="n">Observed decline rate</th><th class="n">Lift vs random</th></tr>
+<tr><td>P1 (top 5%)</td><td class="n">15,883</td><td class="n">83.0%</td><td class="n">1.87×</td></tr>
+<tr><td>P2 (5–10%)</td><td class="n">15,884</td><td class="n">71.7%</td><td class="n">1.62×</td></tr>
+<tr><td>P3 (10–30%)</td><td class="n">63,534</td><td class="n">57.2%</td><td class="n">1.29×</td></tr>
+<tr><td>Monitor (rest)</td><td class="n">222,369</td><td class="n">36.0%</td><td class="n">0.81×</td></tr>
+</table></div>
+<div class="scroll"><table>
+<tr><th>Reason code</th><th>Rule (pre-anchor)</th><th>Suggested next step</th></tr>
+<tr><td>R1</td><td>Impressions down ≥ 20% and position worse by &gt; 2</td><td>Investigate ranking loss: SERP, competitors, intent; refresh candidate</td></tr>
+<tr><td>R2</td><td>Position worse by &gt; 2</td><td>Review relevance and competing pages</td></tr>
+<tr><td>R3</td><td>Impressions down ≥ 20%, position stable</td><td>Check seasonality, demand and indexing before editing</td></tr>
+<tr><td>R4</td><td>Clicks down ≥ 20% (≥ 5 prior clicks)</td><td>Review title and meta description</td></tr>
+<tr><td>R5</td><td>None of the above</td><td>Monitor; act only when a driver appears</td></tr>
+</table></div>
+<p><strong>Workflow:</strong> review P1 then P2 first, as capacity allows; rule out seasonality and data gaps; check search intent, accuracy and freshness; compare competing results; decide update, technical fix or no action; record the decision and monitor. A high score is never an automatic instruction to refresh.</p>
+
+<h2>7. Reproducibility</h2>
+<p>The full pipeline is one notebook that runs top to bottom in Google Colab and exports only aggregate tables, figures and a reproducibility manifest (random state 42, package versions, thresholds, split dates). A Hugging Face read token is required for the gated dataset.</p>
+<ul>
+<li><a href="https://github.com/estuchis21/ml-internship-week1/blob/main/work/notebooks/capstone.ipynb" target="_blank" rel="noopener">Capstone notebook</a></li>
+<li><a href="https://github.com/estuchis21/ml-internship-week1" target="_blank" rel="noopener">Repository (work/ holds every assignment notebook)</a></li>
+</ul>
+
+<h2>8. Acknowledgments and data credit</h2>
+<p>Built on the <a href="https://flyrank.ai" target="_blank" rel="noopener">FlyRank ML Internship dataset</a>. Thank you to the FlyRank team for the real search data and the programme. No client names, domains, URLs, private queries, credentials or raw exports are included.</p>
+</main>
+<script>
+function bars(el,rows,max,fmt,cls){var h='';rows.forEach(function(r){h+='<div class="row"><span>'+r[0]+'</span><div><div class="bar'+(cls||'')+'" style="width:'+(r[1]/max*100)+'%"></div></div><span>'+fmt(r[1])+'</span></div>'});el.innerHTML=h}
+var cap=document.getElementById('cap'),ch='';
+[['5%',.8393,.8303],['10%',.7823,.7737],['20%',.7089,.6942]].forEach(function(r){
+ch+='<div class="row"><span>Top '+r[0]+'</span><div><div class="bar b" style="width:'+r[1]*100+'%;margin-bottom:3px"></div><div class="bar" style="width:'+r[2]*100+'%"></div></div><span>'+(r[1]*100).toFixed(1)+'<br>'+(r[2]*100).toFixed(1)+'</span></div>'});
+cap.innerHTML=ch;
+bars(document.getElementById('imp'),[['impr. change ratio',.1567],['early14 impressions',.0222],['prior CTR',.0158],['recent14 impressions',.0057],['prior impressions',.0037],['prior clicks',.0034],['position change',.0032]],.16,function(v){return v.toFixed(3)});
+var d=[.036,.195,.093,.224,.229,.257,.194,.493,.191,.149,.272,.220,.148,.209,.379,.618,.492],
+L=['Feb 25','','','','','','','Sep 25','','','','','','','','Apr 26','May 26'],
+W=680,H=200,p=34,x=function(i){return p+i*(W-p-10)/(d.length-1)},y=function(v){return H-24-v*(H-44)/.7},s='<svg viewBox="0 0 '+W+' '+H+'" width="100%" role="img" aria-label="Decline prevalence by anchor date">';
+[0,.2,.4,.6].forEach(function(t){s+='<line x1="'+p+'" x2="'+(W-10)+'" y1="'+y(t)+'" y2="'+y(t)+'" stroke="var(--line)"/><text x="2" y="'+(y(t)+4)+'">'+(t*100)+'%</text>'});
+s+='<polyline fill="none" stroke="var(--b)" stroke-width="2.2" points="'+d.map(function(v,i){return x(i)+','+y(v)}).join(' ')+'"/>';
+d.forEach(function(v,i){s+='<circle cx="'+x(i)+'" cy="'+y(v)+'" r="3" fill="var(--b)"/>';if(L[i])s+='<text x="'+(x(i)-16)+'" y="'+(H-6)+'">'+L[i]+'</text>'});
+document.getElementById('prev').innerHTML=s+'</svg>';
+</script>
+</body>
+</html>
